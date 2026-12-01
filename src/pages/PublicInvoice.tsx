@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { toast, Toaster } from "sonner";
 import api from "@/api";
+import InvoicePdf from "@/components/InvoicePdf";
 import InvoiceSheet from "@/components/InvoiceSheet";
 import { LogoMark } from "@/components/Logo";
 import { date, money, relativeDay } from "@/lib/format";
@@ -17,7 +18,7 @@ export default function PublicInvoice() {
   const [inv, setInv] = useState<PublicInvoiceData | null>(null);
   const [missing, setMissing] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
-  const sheetRef = useRef<HTMLElement>(null);
+  const pdfRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     // The freelancer opening their own link (same browser, signed in) isn't counted as a client view.
@@ -33,10 +34,10 @@ export default function PublicInvoice() {
   }, [token, params]);
 
   async function download() {
-    if (!inv || !sheetRef.current) return;
+    if (!inv || !pdfRef.current) return;
     setPdfBusy(true);
     try {
-      downloadFile(await renderPdf(sheetRef.current, `${inv.number}.pdf`));
+      downloadFile(await renderPdf(pdfRef.current, `${inv.number}.pdf`));
     } catch {
       toast.error("Couldn't make the PDF. Use Print → Save as PDF instead.");
     } finally {
@@ -126,7 +127,11 @@ export default function PublicInvoice() {
           )}
         </motion.div>
 
-        <InvoiceSheet ref={sheetRef} inv={inv} business={inv.business} />
+        <InvoiceSheet inv={inv} business={inv.business} />
+        {/* Full-size A4 layout, off screen, that the PDF download is made from. */}
+        <div aria-hidden style={{ position: "fixed", left: -10000, top: 0, pointerEvents: "none" }}>
+          <InvoicePdf ref={pdfRef} inv={inv} business={inv.business} options={{ note: inv.notes, noteTitle: "Note", showPayment: true }} />
+        </div>
 
         <p className="no-print text-center text-xs text-muted-foreground mt-8">
           Questions? Contact {from}{inv.business.email ? ` at ${inv.business.email}` : inv.business.phone ? ` on ${inv.business.phone}` : ""}.

@@ -1,9 +1,9 @@
 import { motion } from "framer-motion";
 import {
   ArrowLeft, Ban, CheckCircle2, Copy, CopyPlus, Download, Eye, ExternalLink, FilePlus2, Link2, Mail, MessageCircle,
-  Pencil, Printer, Send, Share2, Trash2, Wallet, X,
+  FileText, Pencil, Printer, Send, Trash2, Wallet, X,
 } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import api from "@/api";
@@ -11,11 +11,11 @@ import ActionMenu from "@/components/ActionMenu";
 import InvoiceEditor from "@/components/InvoiceEditor";
 import InvoiceSheet from "@/components/InvoiceSheet";
 import Modal from "@/components/Modal";
+import PdfDialog from "@/components/PdfDialog";
 import PaymentModal from "@/components/PaymentModal";
 import StatusPill from "@/components/StatusPill";
 import { useReminders } from "@/hooks/useReminders";
 import { date, errorText, money, publicInvoiceUrl, timeAgo } from "@/lib/format";
-import { canShareFiles, downloadFile, renderPdf } from "@/lib/pdf";
 import { PAYMENT_METHODS, type Invoice, type Profile } from "@/lib/types";
 
 function shareText(inv: Invoice, profile: Profile | null, link?: string) {
@@ -81,9 +81,7 @@ export default function InvoiceView() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   const [justPaid, setJustPaid] = useState(false);
-  const [pdfBusy, setPdfBusy] = useState(false);
-  const sheetRef = useRef<HTMLElement>(null);
-  const shareable = canShareFiles();
+  const [pdfMode, setPdfMode] = useState<"download" | "send" | null>(null);
 
   useEffect(() => {
     Promise.all([api.get<Invoice>(`/invoices/${id}/`), api.get<Profile>("/profile/")])
@@ -163,29 +161,6 @@ export default function InvoiceView() {
     navigator.clipboard.writeText(shareText(inv, profile, link)).then(() => toast.success("Message copied"));
   }
 
-  async function makePdf(mode: "download" | "share") {
-    if (!inv || !sheetRef.current) return;
-    setPdfBusy(true);
-    try {
-      const name = `${inv.number}${inv.client_name ? ` ${inv.client_name}` : ""}.pdf`.replace(/[\\/:*?"<>|]+/g, "");
-      const file = await renderPdf(sheetRef.current, name);
-      if (mode === "share") {
-        try {
-          await navigator.share({ files: [file], title: `Invoice ${inv.number}`, text: shareText(inv, profile) });
-        } catch (e) {
-          if ((e as Error)?.name !== "AbortError") downloadFile(file);
-        }
-      } else {
-        downloadFile(file);
-        toast.success("PDF downloaded");
-      }
-    } catch {
-      toast.error("Couldn't make the PDF. Try Print → Save as PDF instead.");
-    } finally {
-      setPdfBusy(false);
-    }
-  }
-
   async function duplicate() {
     if (!inv) return;
     try {
@@ -249,8 +224,8 @@ export default function InvoiceView() {
           {inv.status === "sent" && (
             <button className="btn btn-ok" onClick={() => setPaying(true)}><Wallet size={16} /> Record payment</button>
           )}
-          <button className="btn btn-outline" disabled={pdfBusy} onClick={() => makePdf("download")}><Download size={16} /> {pdfBusy ? "Making PDF…" : "PDF"}</button>
-          {shareable && <button className="btn btn-outline" disabled={pdfBusy} onClick={() => makePdf("share")}><Share2 size={16} /> Share PDF</button>}
+          <button className="btn btn-outline" onClick={() => setPdfMode("download")}><Download size={16} /> PDF</button>
+          {inv.status !== "void" && <button className="btn btn-outline" onClick={() => setPdfMode("send")}><FileText size={16} /> Send PDF</button>}
           <ActionMenu
             items={[
               { icon: CheckCircle2, label: "Mark paid in full", onClick: () => act("mark_paid", "Payment recorded"), hidden: inv.status !== "sent" },
@@ -273,7 +248,7 @@ export default function InvoiceView() {
 
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_330px] items-start">
         <div className="min-w-0 order-2 xl:order-1">
-          <InvoiceSheet ref={sheetRef} inv={inv} business={profile} justPaid={justPaid} />
+          <InvoiceSheet inv={inv} business={profile} justPaid={justPaid} />
         </div>
 
         {/* Side rail */}
@@ -330,8 +305,9 @@ export default function InvoiceView() {
                 : inv.public_token ? <span className="pill pill-draft">Not opened yet</span> : undefined}
             >
               <p className="text-xs text-muted-foreground mb-3">
-                {inv.is_overdue ? "It's overdue: send a friendly reminder with the link." : "Send a link your client can open on any phone, with the invoice, how to pay and a PDF download."}
+                {inv.is_overdue ? "It's overdue: send the PDF again, or a reminder with the link." : "Send the designed PDF on its own, or a link your client can open on any phone."}
               </p>
+              <button className="btn btn-primary w-full mb-2" onClick={() => setPdfMode("send")}><FileText size={16} /> Send PDF</button>
               <div className="grid grid-cols-2 gap-2">
                 {phone && <button className="btn btn-sm bg-[#25d366] text-white hover:bg-[#1da851] col-span-2" onClick={() => sendVia("whatsapp")}><MessageCircle size={15} /> Send on WhatsApp</button>}
                 {inv.client_email && <button className="btn btn-sm btn-outline" onClick={() => sendVia("email")}><Mail size={15} /> Email</button>}
@@ -362,6 +338,15 @@ export default function InvoiceView() {
           </Panel>
         </motion.aside>
       </div>
+
+      <PdfDialog
+        mode={pdfMode}
+        inv={inv}
+        profile={profile}
+        onClose={() => setPdfMode(null)}
+        onSaved={setInv}
+        onSent={() => act("mark_sent", "Marked as sent. You'll be reminded if it goes overdue.")}
+      />
 
       <PaymentModal invoice={inv} open={paying} onClose={() => setPaying(false)} onSaved={(data) => { setPaying(false); updated(data); }} />
 
